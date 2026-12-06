@@ -47,6 +47,8 @@
 | :252-265 逐景无异常隔离 | 循环体内加 `CATCH`；单景失败写状态 `failed` 并继续下一景 |
 | 无状态文件 | 每景开始写 `state.json`（pending/processing/done/failed + 时间 + 输出清单） |
 | 无续跑 | 启动时扫描 `state.json`，跳过 `done`，重试 `failed`/`processing` |
+| 无人工决策 | GS 失败写 `AWAITING_DECISION`，批量模式入待决队列，**不得自动切换 Brovey** |
+| 无白名单 | 入口校验仅允许 GF-2 PMS1/PMS2，其他传感器直接拒绝并记录 |
 | 新增参数 | `/GS`、`/BROVEY`、`/KEEP`、`FCFG=`（可选）、`OUTSUB=` |
 
 **注意**：不要改变 `.compile sdMain` 优先的公共块约定（sdMain.pro:186 的 6 变量声明必须保留在该文件）。
@@ -71,14 +73,12 @@
 
 ### 2.3 sdProcessor_PMS.pro（修改，P0）
 
-目标顺序（对应 3.0）：
+目标顺序（对应 3.0，两条支线独立）：
 
 ```
-解压 → PAN/MSS 正射 → PAN/MSS 定标
-     → MSS 独立 QUAC → MSS ÷10000 → mss_refl_fn
-     → GS 融合（失败询问→Brovey） → fused_fn
-     → NDVI(mss_refl_fn) → mss_refl_fn_NDVI
-     → 导出（按 KEEP 策略）
+解压 → PAN/MSS 正射 → PAN/MSS 定标（强制+校验）
+     ├─ 支线 A：GS 融合 → 成功/失败决策 → fused_fn
+     └─ 支线 B：MSS QUAC → ÷10000 → mss_refl_fn → NDVI
 ```
 
 关键改动：
@@ -86,10 +86,10 @@
 | 行 | 现状 | 改造 |
 |---|---|---|
 | :23-25 | 正射 | 保留 |
-| :35-39 | 定标 | 保留 |
-| :42-48 | 融合输出到 `outputfn` 或临时 | 改为 `fused_fn`，且**不再被 QUAC 覆盖** |
-| 新增 | - | 在定标后、融合前对 **MSS** 调用 `sdQUAC`（带 CATCH） |
-| :51 | 调用 sdCommonProcess | 拆分/重命名，明确"融合后处理"与"MSS 后处理" |
+| :35-39 | 定标 | 保留实现，改为**强制**并增加波段/系数/输出校验 |
+| :42-48 | 融合输出到 `outputfn` 或临时 | 改为独立 `fused_fn`，QUAC **不得覆盖** |
+| 新增 | - | MSS 独立支线：QUAC(MSS 辐射亮度) → `mss_refl_fn`，独立 `TRY/CATCH` |
+| :51 | 调用 sdCommonProcess | 拆分为融合后处理与 MSS 后处理 |
 
 ### 2.4 sdCommonProcess.pro（修改，P0）
 
@@ -103,16 +103,18 @@
 ### 2.5 新增 sdGSSharpen.pro（P0）
 
 ```
-输入：pan_fn, ms_fn, out_fn
+输入：pan_fn, ms_fn, out_fn, sensor（'gf2-pms1' / 'gf2-pms2'）
 流程：
   1. 校验 PAN/MSS 尺寸、范围、投影一致（不一致则先重采样 MSS）
-  2. 优先 ENVITask('GramSchmidtPanSharpening')
-     或 ENVI_GS_SHARPEN_DOIT（需先验证 ENVI 5.6 是否可用）
-  3. 捕获异常 / 超时（IDL 无原生超时，可用分块+进度检测）
-  4. 失败 → 返回 status=0，由调用方决定：
-       DIALOG_MESSAGE('GS 失败，是否改用 Brovey？', /QUESTION)
-       或控制台 READ 交互（headless 场景）
-  5. 用户选 Brovey → 调用 sdPanSharpen（改为纯 Brovey 函数）
+  2. 调用 ENVITask('GramSchmidtPanSharpening')
+       INPUT_LOW_RESOLUTION_RASTER  = MSS
+       INPUT_HIGH_RESOLUTION_RASTER = PAN
+       SENSOR                       = 'gf2-pms1' / 'gf2-pms2'（小写）
+       RESAMPLING                   = 'Bilinear'
+       OUTPUT_RASTER_URI            = out_fn
+  3. 校验输出存在、波段数=4、地理参考可读
+  4. 成功 → GS_SUCCESS；失败 → GS_FAILED → AWAITING_DECISION
+  5. 绝不静默回退 Brovey
 ```
 
 ### 2.6 sdPanSharpen.pro（修改，P0）
@@ -134,6 +136,7 @@
 | 元数据幂等 | 写 wavelength 前先检查是否已存在，避免重复行 |
 | 输出校验 | `Task.OUTPUT_RASTER` 是否存在、波段数是否一致 |
 | 日志分级 | 失败写 ERROR 并记录 `!ERROR_STATE.MSG` |
+| 支线隔离 | QUAC 失败只影响 MSS 反射率支线，不改写/不删除 `fused_fn` |
 
 ### 2.8 sdQUACDivide.pro（修改，P1）
 
@@ -177,7 +180,7 @@
 |---|---|
 | 增加 `LOGFN=` 参数 | 支持每景独立日志 |
 | 增加级别 | INFO/WARN/ERROR |
-| 修复 `FILE_BASENAME` 风险 | 第二参数先判断类型，数字数组转为字符串 |
+| 修复 `FILE_BASENAME` 风险 | 将 `if N_PARAMS() then` 改为 `if N_PARAMS() eq 1 then`；修正后第二参数必须为字符型（现有 46 处调用已满足） |
 | 可选：同时写 JSON | 便于质量报告汇总 |
 
 ### 2.13 sdPyramidCreate.pro（修改，P1）

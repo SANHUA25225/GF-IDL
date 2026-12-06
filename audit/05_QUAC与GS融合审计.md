@@ -34,6 +34,16 @@ endif
 
 **结论：QUAC 处理的是 1m 融合影像（4 波段），不是 4m MSS。**
 
+### 1.3 3.0 决策
+
+| 项目 | 决策 |
+|---|---|
+| 输入 | 改为 **MSS 辐射亮度**（定标后、正射后） |
+| 执行 | 必须执行；整景为**优先测试方案**，不保证成功 |
+| 输出 | 独立保存 `<景名>_MSS_REFL` |
+| 失败影响 | **不影响融合支线**；本景标记 `PARTIAL`/`FAILED`，不得标记全部完成 |
+| 分块 | 整景失败后再研究；分块必须共享统一场景级参数，禁止各块独立估算后拼接 |
+
 ### 1.2 为什么这样设计
 
 若不做 QUAC（`/q` 未开），融合结果直接写入 `outputfn`；
@@ -106,6 +116,26 @@ Task.Execute 抛错
 
 **没有。** `sdPanSharpen.pro` 全文无 Gram-Schmidt 相关调用。
 
+### 3.1.1 ENVI 5.6 GS 任务静态核对（未执行）
+
+从 `ENVI56\resource\templates\tasks\GramSchmidtPanSharpening.task` 读取：
+
+| 项目 | 值 |
+|---|---|
+| 任务名 | `GramSchmidtPanSharpening` |
+| routine | `PanSharpGSS` |
+| 必需输入 | `INPUT_LOW_RESOLUTION_RASTER`、`INPUT_HIGH_RESOLUTION_RASTER` |
+| 可选输入 | `SENSOR`（小写字符串）、`RESAMPLING`（默认 Bilinear）、`OUTPUT_RASTER_URI` |
+| 输出 | `OUTPUT_RASTER` |
+
+`SENSOR` 可用值来自 `resource\filterfuncs`：`gf2-pms1`、`gf2-pms2`、`gf2_pms1_mss`、`gf2_pms2_mss`。
+
+**注意**：
+1. 任务能创建**不等于**能执行成功；
+2. 必须用小型示例影像实测；
+3. 不得静默回退 Brovey；
+4. 质量报告在实测前不得标记"GS 成功"。
+
 `sdPanSharpen.pro:40-45` 注释原文：
 
 ```
@@ -119,10 +149,11 @@ Task.Execute 抛错
 
 ### 3.2 当前两条融合路径
 
-| 路径 | 触发条件 | 实现 | 失败回退 |
+| 路径 | 触发条件 | 实现 | 失败处理（3.0） |
 |---|---|---|---|
-| Python GDAL | `py` 非空（检测到 python3） | `external/pysharpen.py` | `msg/err eq '-1'` → Brovey |
-| Brovey | Python 不可用或失败 | 内联 IDL | 无（失败即中止） |
+| GS | 优先 | `GramSchmidtPanSharpening`（待实测） | 进入 `AWAITING_DECISION` |
+| Brovey | **仅人工批准后** | 内联 IDL | 失败即本景失败 |
+| Python GDAL | 可选 | `external/pysharpen.py` | 不建议作为生产主路径 |
 
 ### 3.3 Python 路径的问题
 
@@ -181,8 +212,8 @@ if msg eq '-1' or err eq '-1' then goto, enviSharpen
 | 3.0 要求 | 当前 | 差距 |
 |---|---|---|
 | MSS 独立 QUAC，必须执行 | ❌ | QUAC 在融合影像上 |
-| GS 融合 | ❌ | 仅 Brovey |
-| GS 失败后暂停询问 | ❌ | 无交互 |
+| GS 融合 | ❌ | 仅 Brovey；3.0 需新增 GS |
+| GS 失败后暂停询问 | ❌ | 3.0 采用持久化状态机，非静默回退 |
 | 独立保存 1m 融合 | ⚠️ | 有融合，但与 QUAC 输出共用 `outputfn`，QUAC 时融合辐射亮度被丢弃 |
 | 独立保存 MSS 反射率 | ❌ | 无 |
 | 保留中间成果 | ❌ | 临时文件全删 |
