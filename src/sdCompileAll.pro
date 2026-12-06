@@ -71,7 +71,9 @@ pro sdCompileAll, srcdir = srcdirIn, logfile = LOGFILE, quiet = QUIET
   files = FILEPATH('sdMain.pro', ROOT_DIR=src)
   more  = FILE_SEARCH(FILEPATH('*.pro', ROOT_DIR=src))
   foreach f, more do begin
-    if STRUPCASE(FILE_BASENAME(f)) ne 'SDMAIN.PRO' then files = [files, f]
+    b = STRUPCASE(FILE_BASENAME(f))
+    ;sdMain is compiled first; this file is already running, do not reload it
+    if b ne 'SDMAIN.PRO' and b ne 'SDCOMPILEALL.PRO' then files = [files, f]
   endforeach
 
   lines = ['COMPILE START ' + SYSTIME()]

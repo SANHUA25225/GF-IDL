@@ -1,4 +1,4 @@
-COMPILE START Sun Dec 06 22:52:23 2026
+COMPILE START Sun Dec 06 22:53:43 2026
 sdMain.pro | OK
 sdAddMetadata.pro | OK
 sdApplyGainOffset.pro | OK
