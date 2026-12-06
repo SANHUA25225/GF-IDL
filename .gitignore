@@ -1,0 +1,10 @@
+# test scratch space (rebuilt by sdRunTests)
+tests/_work/
+
+# transient batch helpers
+tests/_batch_*
+tests/_e_*
+tests/_startup.pro
+
+# compiled IDL save files
+*.sav

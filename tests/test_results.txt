@@ -1,0 +1,14 @@
+T01 | PASS | output root not deleted
+T02 | PASS | two scene trees created
+T03 | PASS | naming conflict resolved with suffix 02
+T04 | PASS | state.json round-trip ok
+T05 | PASS | DONE scene skipped on resume
+T06 | PASS | FAILED scene resumed
+T07 | PASS | PARTIAL scene recovered
+T08 | PASS | interrupted scene recovered
+T09 | PASS | failure isolated, next scene continued
+T10 | PASS | log, state and quality report generated
+T11 | PASS | temp filename allocation ok (zero-readable raises error, documented)
+T12 | PASS | old result preserved
+T13 | PASS | real scene inspected: PAN 29200x27680, MSS 7300x6920x4, AbsCeof=4
+T14 | PASS | synthetic Brovey fusion produced 8x8x4 float (value 2.5)

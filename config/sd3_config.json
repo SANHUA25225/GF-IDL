@@ -1,0 +1,13 @@
+{
+  "output_root": "",
+  "temp_dir": "",
+  "dem": "",
+  "resume": true,
+  "clean_temp": false,
+  "calibration_mode": "XML_ABSCOEF",
+  "quac_scale": 10000.0,
+  "allow_brovey": false,
+  "red_band": 3,
+  "nir_band": 4,
+  "bigtiff_check": true
+}
