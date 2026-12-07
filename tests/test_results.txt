@@ -12,3 +12,9 @@ T11 | PASS | temp filename allocation ok (zero-readable raises error, documented
 T12 | PASS | old result preserved
 T13 | PASS | real scene inspected: PAN 29200x27680, MSS 7300x6920x4, AbsCeof=4
 T14 | PASS | synthetic Brovey fusion produced 8x8x4 float (value 2.5)
+T15 | PASS | XML coefficients parsed but explicitly marked unverified
+T16 | PASS | unverified bands rejected; confirmed band_meta accepted
+T17 | PASS | GS failure awaits decision; Brovey only after per-scene approval recorded
+T18 | PASS | temp write failure did not destroy the previous state
+T19 | PASS | interrupted write and corrupt state recovered from backup
+T20 | PASS | header/size verification accepts full raster and rejects truncated raster

@@ -14,6 +14,14 @@ pro sdNDVIBranch, reflFn, ndviFn, redBand, nirBand, ok = ok, errmsg = errmsg, $
     errmsg = 'reflectance raster missing: ' + reflFn
     return
   endif
+  if redBand lt 1 or nirBand lt 1 then begin
+    errmsg = 'NDVI_BAND_ORDER_UNVERIFIED: Red/NIR band indices were not confirmed (XML has no band names; confirm band order in ENVI and set red_band/nir_band in the config)'
+    return
+  endif
+  if redBand eq nirBand then begin
+    errmsg = 'NDVI_BAND_ORDER_UNVERIFIED: Red and NIR resolve to the same band'
+    return
+  endif
 
   qr = e.OpenRaster(reflFn)
   nc = LONG(qr.NCOLUMNS) & nl = LONG(qr.NROWS) & nb = LONG(qr.NBANDS)

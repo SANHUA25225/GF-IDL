@@ -21,6 +21,18 @@ pro sdQUACBranch, inFn, quacFn, reflFn, wavelength, ok = ok, errmsg = errmsg, sc
     return
   endif
 
+  ;never guess band wavelengths for QUAC
+  if N_ELEMENTS(wavelength) ne 4 then begin
+    errmsg = 'QUAC_WAVELENGTH_UNVERIFIED: four band centre wavelengths are required but were not confirmed (XML has no wavelength fields; confirm band metadata in ENVI and set band_wavelength_nm/red_band/nir_band in the config)'
+    return
+  endif
+  for i = 0, 3 do begin
+    if ~FINITE(wavelength[i]) or wavelength[i] le 0 then begin
+      errmsg = 'QUAC_WAVELENGTH_UNVERIFIED: invalid band centre wavelength at index ' + STRTRIM(i, 2)
+      return
+    endif
+  endfor
+
   ;QUAC requires wavelength metadata; resolve the real ENVI header first
   inStem = inFn
   if STRLEN(inFn) gt 4 then begin

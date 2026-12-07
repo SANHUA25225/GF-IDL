@@ -19,10 +19,14 @@
 ;   VER      : passed to sdProcessScene output
 ;   PROCESS        : processor procedure name (default 'sdProcessScene')
 ;   DECISION_QUEUE : decision queue filename
+;   BAND_META      : user-confirmed band metadata HASH passed to sdSceneInspect
+;   APPROVE_BROVEY_SCENES : exact scene ids explicitly approved for Brovey
+;   BROVEY_REASON  : human decision reason recorded in state before Brovey
 ;-
 pro sdBatchManager, inputs, dem = demfn, root = rootIn, tempdir = tempdirIn, $
                     resume = RESUME, overwrite = OVERWRITE, cleantemp = CLEANTEMP, $
-                    retry_awaiting = RETRY_AWAITING, allow_brovey = ALLOW_BROVEY, $
+                    retry_awaiting = RETRY_AWAITING, band_meta = bandMeta, $
+                    approve_brovey_scenes = approveScenes, brovey_reason = broveyReason, $
                     verbose = VERBOSE, process = processIn, decision_queue = queueIn
   compile_opt idl2, hidden
   common sdblock, e, sdstruct, logfn, py, islinux, lun
@@ -38,7 +42,7 @@ pro sdBatchManager, inputs, dem = demfn, root = rootIn, tempdir = tempdirIn, $
 
   nD = 0L & nF = 0L & nS = 0L & nQ = 0L
   foreach input, inputs do begin
-    inspect = sdSceneInspect(input, tempdir = tempdir, verbose = VERBOSE)
+    inspect = sdSceneInspect(input, tempdir = tempdir, verbose = VERBOSE, band_meta = bandMeta)
 
     base = 'INVALID'
     if ISA(inspect, 'HASH') then base = inspect['scene_id_base']
@@ -66,6 +70,12 @@ pro sdBatchManager, inputs, dem = demfn, root = rootIn, tempdir = tempdirIn, $
       st['overall_status']     = 'PENDING'
       st['decision_reason']    = ''
       st['errors']             = ''
+      st['fusion_algorithm']   = ''
+      st['brovey_approved']    = 0B
+      st['brovey_approved_time'] = ''
+      st['brovey_scene']       = ''
+      st['brovey_algorithm']   = ''
+      st['brovey_reason']      = ''
     endif
 
     ;---- invalid input: record and continue ----
@@ -102,6 +112,17 @@ pro sdBatchManager, inputs, dem = demfn, root = rootIn, tempdir = tempdirIn, $
       endif
     endif
 
+    ;---- per-scene Brovey approval (never global, never automatic) ----
+    approvedScene = 0B
+    if ISA(approveScenes) and N_ELEMENTS(approveScenes) gt 0 then begin
+      for ai = 0, N_ELEMENTS(approveScenes) - 1 do begin
+        a = STRUPCASE(STRTRIM(STRING(approveScenes[ai]), 2))
+        if a eq '' then continue
+        if a eq STRUPCASE(info['scene_id']) or a eq STRUPCASE(base) then approvedScene = 1B
+      endfor
+    endif
+    if approvedScene then sdLog, 'explicit Brovey approval matched this scene: ' + info['scene_id'], level = 'WARN'
+
     ;---- isolated execution ----
     st['overall_status'] = 'PROCESSING'
     st['attempts'] = LONG(st['attempts']) + 1
@@ -117,7 +138,7 @@ pro sdBatchManager, inputs, dem = demfn, root = rootIn, tempdir = tempdirIn, $
       CATCH, /CANCEL
     endif else begin
       CALL_PROCEDURE, proc, inspect, info, st, dem = demfn, decision_queue = queueFn, $
-                      allow_brovey = KEYWORD_SET(ALLOW_BROVEY)
+                      brovey_approved = approvedScene, brovey_reason = broveyReason
       CATCH, /CANCEL
     endelse
 

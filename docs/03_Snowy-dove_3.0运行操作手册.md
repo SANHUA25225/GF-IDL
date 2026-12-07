@@ -109,6 +109,7 @@ print, 'PAN size = ', r['pan_ns'], r['pan_nl'], r['pan_nb'], r['pan_dt']
 print, 'MSS size = ', r['mss_ns'], r['mss_nl'], r['mss_nb'], r['mss_dt']
 print, 'PAN coef = ', r['pan_abscoef']
 print, 'MSS coef = ', r['mss_abscoef']
+print, 'band src = ', r['band_source'], ' verified=', r['band_meta_verified']
 ```
 
 **必须满足**：
@@ -119,7 +120,16 @@ print, 'MSS coef = ', r['mss_abscoef']
 - `mss_ns=7300, mss_nl=6920, mss_nb=4`
 - `pan_abscoef` 1 个值，`mss_abscoef` 4 个值
 
-出现 `warnings` 时记录到测试表，但不阻止运行（例如 `MSS_BANDS_FROM_XML`）。
+本景会稳定出现：
+
+```text
+warnings = BAND_WAVELENGTH_UNVERIFIED|BAND_ORDER_UNVERIFIED
+band_source = （空）  band_meta_verified = 0
+```
+
+这是**预期结果**：本景 XML 没有波段名称/中心波长。它不阻止正射、定标、融合，但会让 QUAC 明确停止（`QUAC_WAVELENGTH_UNVERIFIED`），NDVI 因没有反射率被标记 `SKIPPED`。进入步骤 6 前，必须先按 `docs/02` 第 3 节在 ENVI 5.6 中核实波段顺序，并填写配置中的 `band_metadata_confirmed`、`band_wavelength_nm`、`red_band`、`nir_band`。
+
+出现其它 `warnings` 时记录到测试表（例如 `MSS_BANDS_FROM_XML`）。
 
 ---
 
@@ -139,6 +149,10 @@ sdMain, 'D:\aaaJZ\GF2_PMS1_E108.0_N21.7_20250402_L1A14547899001', $
 sdMain, 'D:\aaaJZ\GF2_PMS1_E108.0_N21.7_20250402_L1A14547899001', $
         config = 'H:\GF-IDL\config\sd3_config.json', /verbose
 ```
+
+> 第一次运行时，配置里的 `band_metadata_confirmed` 必须是 `false`，除非你已在 ENVI 5.6 中人工核实并填写了四波段波长与 Red/NIR 序号。未确认时程序会在 QUAC/NDVI 阶段输出 `QUAC_WAVELENGTH_UNVERIFIED` / `NDVI_BAND_ORDER_UNVERIFIED`，这是**保护性停止**，不是程序缺陷。
+
+> 定标阶段会执行，但 `state.json` 会明确写入 `calibration_verified = 0` 与 `calibration_note`：**XML 系数解析成功 ≠ 定标公式/单位/偏移已权威验证**。在拿到官方说明前，辐射亮度、QUAC 反射率与 NDVI 只能作为流程验证成果，不能用于定量结论。
 
 执行顺序（固定）：
 
@@ -194,11 +208,22 @@ sdMain, 'D:\aaaJZ\GF2_PMS1_E108.0_N21.7_20250402_L1A14547899001', $
   "calibration_status": "SUCCESS",
   "ortho_status": "SUCCESS",
   "fusion_status": "SUCCESS",
+  "fusion_algorithm": "GS",
   "quac_status": "SUCCESS",
   "ndvi_status": "SUCCESS",
   "export_status": "SUCCESS",
   "last_completed_stage": "export",
-  "calibration_source": "XML_ABSCOEF",
+  "calibration_source": "XML_ABSCOEF_UNVERIFIED",
+  "calibration_verified": 0,
+  "calibration_formula": "L = DN * AbsCeof (offset = 0)",
+  "calibration_note": "XML AbsCeof parsed successfully, but the formula, physical unit and zero offset are NOT authoritatively verified ...",
+  "band_source": "USER_CONFIRMED_CONFIG",
+  "band_meta_verified": 1,
+  "brovey_approved": 0,
+  "brovey_approved_time": "",
+  "brovey_scene": "",
+  "brovey_algorithm": "",
+  "brovey_reason": "",
   "decision_reason": "",
   "attempts": 1,
   "errors": "",
@@ -213,12 +238,20 @@ sdMain, 'D:\aaaJZ\GF2_PMS1_E108.0_N21.7_20250402_L1A14547899001', $
 |---|---|
 | `PENDING` | 尚未开始 |
 | `PROCESSING` | 正在执行（若程序中断会停留在此） |
-| `SUCCESS` | 该阶段成功 |
+| `SUCCESS` | 该阶段成功（融合阶段表示 GS 成功） |
+| `GS_FAILED` | GS 融合失败，等待人工决定（fusion） |
+| `BROVEY_APPROVED` | 已记录人工批准，即将执行 Brovey（fusion） |
+| `BROVEY_SUCCESS` | Brovey 执行成功（fusion） |
+| `BROVEY_FAILED` | 人工批准后 Brovey 仍失败（fusion） |
 | `FAILED` | 该阶段失败 |
 | `SKIPPED` | 该阶段被跳过（仅 NDVI：反射率不可用） |
 | `PARTIAL` | 部分成果可用（仅 overall） |
-| `AWAITING_DECISION` | GS 失败，等待人工决定（仅 overall） |
-| `DONE` | 所有必需成果已生成并通过检查（仅 overall） |
+| `AWAITING_DECISION` | 需要人工决定（仅 overall） |
+| `DONE` | 所有必需成果已生成并通过检查（仅 overall；GS 或已批准的 Brovey 均可） |
+
+> `calibration_verified=0` 是**正常且必须显示**的字段：它表示 XML 系数已解析，但定标公式/单位/偏移尚未权威验证。`DONE` 只代表流程与文件检查通过，不代表定标已被权威确认。
+>
+> 只有 `band_meta_verified=1` 时，QUAC/NDVI 才会执行；该字段来源记录在 `band_source`（`XML` 或 `USER_CONFIRMED_CONFIG`）。
 
 > `DONE` 的判定包含：正射、定标、QUAC、反射率、融合、NDVI 的 `.dat`、三份 `.tif` 均存在且非空，且每个 `.dat` 都有头文件。
 
@@ -320,21 +353,28 @@ sdMain, 'D:\aaaJZ\GF2_PMS1_E108.0_N21.7_20250402_L1A14547899001', $
         /retry_awaiting, /verbose
 ```
 
-**批准使用 Brovey 备选融合**：
+**批准使用 Brovey 备选融合（必须指定具体场景号）**：
 
 ```idl
 sdMain, 'D:\aaaJZ\GF2_PMS1_E108.0_N21.7_20250402_L1A14547899001', $
         root    = 'D:\aaaJZ\Snowy-Dove-Output', $
         tempdir = 'D:\aaaJZ\Snowy-Dove-Temp', $
-        /retry_awaiting, /allow_brovey, /verbose
+        /retry_awaiting, $
+        approve_brovey_scene = 'GF2_PMS1_20250402', $
+        brovey_reason = '人工确认：PAN/MSS 网格一致，GS 多次失败，同意使用 Brovey', $
+        /verbose
 ```
 
 说明：
 
-- `/allow_brovey` 表示“用户已明确批准 Brovey”。没有该关键字时，**任何情况下都不会自动执行 Brovey**。
-- Brovey 输出仍为 `04_Fusion\FUSED_1M.dat/.hdr/.tif`，`decision_reason` 记录 `GS_FAILED_BROVEY_USED`。
+- 程序**没有**全局自动 Brovey 开关。旧的 `/allow_brovey` 与配置项 `allow_brovey` 会被忽略并打印警告。
+- 批准必须精确匹配场景号（`state.json` 的 `scene_id` 或 `scene_id_base`）。批处理中**不会**因为某一景被批准，就对所有 GS 失败景执行 Brovey。
+- 执行 Brovey 之前，程序先把批准记录写入该景 `state.json`：
+  `brovey_approved=1`、`brovey_approved_time`、`brovey_scene`、`brovey_algorithm='BROVEY'`、`brovey_reason`，并把 `fusion_status` 置为 `BROVEY_APPROVED`；随后才运行 Brovey。
+- Brovey 成功：`fusion_status=BROVEY_SUCCESS`、`fusion_algorithm=BROVEY`、`decision_reason=GS_FAILED_BROVEY_APPROVED_USED`。
+- Brovey 失败：`fusion_status=BROVEY_FAILED`，仍为 `AWAITING_DECISION`，需再次人工决定。
 - Brovey 结果同样是**辐射亮度基准**，不能当作地表反射率用于定量反演。
-- 若只写了 `/allow_brovey` 而没有 `/retry_awaiting`，已处于 `AWAITING_DECISION` 的景仍只会入队，不会重跑。
+- 若只写了批准参数而没有 `/retry_awaiting`，已处于 `AWAITING_DECISION` 的景仍只会入队，不会重跑。
 
 ---
 
@@ -349,27 +389,35 @@ sdMain, 'D:\aaaJZ\GF2_PMS1_E108.0_N21.7_20250402_L1A14547899001', $
 - `DONE` 且成果校验通过 → 整景跳过；
 - `AWAITING_DECISION` → 默认只入队，需加 `/retry_awaiting` 才重跑。
 
-### 11.2 强制全量重跑
+### 11.2 全量重跑（第一景测试期间慎用）
 
 ```idl
 sdMain, input, root=..., tempdir=..., /overwrite
 ```
 
-`/overwrite` 会把该景所有阶段重置为 `PENDING` 后重新执行。
+`/overwrite` 会把该景所有阶段重置为 `PENDING` 并重新执行，可能覆盖已有成功成果。
 
-### 11.3 只重算某一阶段
+> **第一景测试期间不得随意使用 `/overwrite`。** 只有在明确要丢弃该景现有成果、且已确认磁盘空间足够时才使用。若只是想重算某个失败阶段，请用 11.1 或 11.3 的安全做法。
 
-删除该阶段对应的成果文件后重跑即可，无需改 `state.json`。例如重算融合：
+### 11.3 只重算某一阶段（安全做法）
+
+程序本身会根据“阶段状态 + 真实文件”自动补算，**通常不需要手工删除成果**。确需重算某阶段时，先把旧成果**移动到隔离目录**（不要直接删除），再重跑：
 
 ```idl
-fused = 'D:\aaaJZ\Snowy-Dove-Output\GF2_PMS1_20250402\04_Fusion\FUSED_1M.dat'
-if FILE_TEST(fused) then FILE_DELETE, fused
-if FILE_TEST(fused + '.tif') then FILE_DELETE, fused + '.tif'
+;以重算融合为例：先备份，不删除
+fusedDir = 'D:\aaaJZ\Snowy-Dove-Output\GF2_PMS1_20250402\04_Fusion'
+quarantine = 'D:\aaaJZ\Snowy-Dove-Output\_quarantine\GF2_PMS1_20250402\04_Fusion'
+if ~FILE_TEST(quarantine, /DIRECTORY) then FILE_MKDIR, quarantine
+foreach f, FILE_SEARCH(FILEPATH('*', ROOT_DIR=fusedDir)) do begin
+  FILE_MOVE, f, FILEPATH(FILE_BASENAME(f), ROOT_DIR=quarantine)
+endforeach
 sdMain, input, root=..., tempdir=...
 ```
 
-程序发现 `fusion_status=SUCCESS` 但文件不存在，会重跑融合阶段。
+程序发现 `fusion_status=SUCCESS/BROVEY_SUCCESS` 但融合文件不存在，会重跑融合阶段；其它阶段成果保持不变。
 
+> 不要用 `FILE_DELETE` 直接删除成果来触发重算。第一景测试期间更不要批量删除输出目录。
+>
 > 不要手动把 `state.json` 改成 `SUCCESS` 而不生成成果：`DONE` 校验会失败，且后续断点判断会混乱。
 
 ---
@@ -453,7 +501,10 @@ sdMain, input                ; 单景目录 / 单 tar.gz / 含 tar.gz 的目录
        [, /OVERWRITE]        ; 全量重跑
        [, /CLEANTEMP]        ; 处理后删除 tar.gz 解压目录
        [, /RETRY_AWAITING]   ; 重跑 AWAITING_DECISION 景
-       [, /ALLOW_BROVEY]     ; 明确批准 Brovey 备选融合
+       [, APPROVE_BROVEY_SCENE='GF2_PMS1_20250402'] ; 仅批准指定场景使用 Brovey
+       [, BROVEY_REASON='...'] ; 写入 state 的人工决策原因
        [, /VERBOSE]          ; 控制台输出 INFO 级日志
        [, CONFIG=json]       ; 读取 config\sd3_config.json
 ```
+
+> `/ALLOW_BROVEY` 已废弃且被忽略；Brovey 只能按场景号显式批准。

@@ -12,7 +12,7 @@
 ; which implements resume from state.json checkpoints.
 ;-
 pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn, $
-                    allow_brovey = ALLOW_BROVEY
+                    brovey_approved = BROVEY_APPROVED, brovey_reason = BROVEY_REASON
   compile_opt idl2, hidden
   common sdblock, e, sdstruct, logfn, py, islinux, lun
 
@@ -40,7 +40,10 @@ pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn,
               'mss_ns'          , inspect['mss_ns']           , $
               'mss_nl'          , inspect['mss_nl']           , $
               'pan_abscoef'     , inspect['pan_abscoef']      , $
-              'mss_abscoef'     , inspect['mss_abscoef'])
+              'mss_abscoef'     , inspect['mss_abscoef']      , $
+              'band_source'     , inspect['band_source']      , $
+              'band_meta_verified', inspect['band_meta_verified'], $
+              'band_note'       , inspect['band_note'])
   OPENW, ml, FILEPATH('scene_meta.json', ROOT_DIR=metaDir), /GET_LUN
   PRINTF, ml, JSON_SERIALIZE(meta)
   FREE_LUN, ml
@@ -103,7 +106,12 @@ pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn,
     st['calibration_status'] = 'PROCESSING'
     sdSceneStateWrite, info['state_fn'], st
     coeff = sdLoadCalibCoeff(inspect)
-    st['calibration_source'] = coeff['source']
+    st['calibration_source']   = coeff['source']
+    st['calibration_verified'] = coeff['verified']
+    st['calibration_formula']  = coeff['formula']
+    st['calibration_note']     = coeff['note']
+    if coeff['ok'] and ~coeff['verified'] then $
+      sdLog, 'calibration coefficients parsed, but formula/unit/offset are NOT authoritatively verified', level = 'WARN'
     if ~coeff['ok'] then begin
       st['calibration_status'] = coeff['status']
       st['overall_status']     = 'FAILED'
@@ -170,8 +178,9 @@ pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn,
   endelse
 
   ;================ GS fusion branch ================
-  if STRUPCASE(STRTRIM(STRING(st['fusion_status']), 2)) eq 'SUCCESS' and FILE_TEST(fusedOut) then begin
-    sdLog, 'resume: skip GS fusion'
+  fus = STRUPCASE(STRTRIM(STRING(st['fusion_status']), 2))
+  if (fus eq 'SUCCESS' or fus eq 'BROVEY_SUCCESS') and FILE_TEST(fusedOut) then begin
+    sdLog, 'resume: skip fusion (' + STRTRIM(STRING(st['fusion_status']), 2) + ')'
   endif else begin
     st['fusion_status'] = 'PROCESSING'
     sdSceneStateWrite, info['state_fn'], st
@@ -188,10 +197,22 @@ pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn,
       CATCH, /CANCEL
     endelse
     if fOk then begin
-      st['fusion_status'] = 'SUCCESS'
+      st['fusion_status']    = 'SUCCESS'
+      st['fusion_algorithm'] = 'GS'
       sdLog, 'GS fusion done'
-    endif else if KEYWORD_SET(ALLOW_BROVEY) then begin
-      ;Brovey runs only when the user explicitly approved it
+    endif else if KEYWORD_SET(BROVEY_APPROVED) then begin
+      ;record the human approval in state BEFORE any Brovey execution
+      broveyNote = ISA(BROVEY_REASON) ? STRTRIM(STRING(BROVEY_REASON), 2) : ''
+      if broveyNote eq '' then broveyNote = 'user approved fallback after GS failure'
+      st['brovey_approved']      = 1B
+      st['brovey_approved_time'] = sdTimeStr()
+      st['brovey_scene']         = st['scene_id']
+      st['brovey_algorithm']     = 'BROVEY'
+      st['brovey_reason']        = broveyNote
+      st['fusion_status']        = 'BROVEY_APPROVED'
+      sdSceneStateWrite, info['state_fn'], st
+      sdLog, 'Brovey approval recorded in state before execution: ' + broveyNote, level = 'WARN'
+
       bOk  = 0B
       bErr = ''
       err  = 0
@@ -204,13 +225,14 @@ pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn,
         CATCH, /CANCEL
       endelse
       if bOk then begin
-        st['fusion_status']   = 'SUCCESS'
-        st['decision_reason'] = 'GS_FAILED_BROVEY_USED'
-        sdLog, 'GS failed; Brovey executed after explicit approval: ' + fErr, level = 'WARN'
+        st['fusion_status']    = 'BROVEY_SUCCESS'
+        st['fusion_algorithm'] = 'BROVEY'
+        st['decision_reason']  = 'GS_FAILED_BROVEY_APPROVED_USED'
+        sdLog, 'GS failed; Brovey completed after recorded user approval: ' + fErr, level = 'WARN'
       endif else begin
-        st['fusion_status']   = 'FAILED'
+        st['fusion_status']   = 'BROVEY_FAILED'
         st['overall_status']  = 'AWAITING_DECISION'
-        st['decision_reason'] = 'GS_FAILED'
+        st['decision_reason'] = 'GS_FAILED_BROVEY_FAILED'
         sdSceneStateAddError, st, 'fusion: GS ' + fErr + '; Brovey ' + bErr
         if ISA(queueFn) and queueFn ne '' then begin
           OPENW, ql, queueFn, /APPEND, /GET_LUN
@@ -220,7 +242,8 @@ pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn,
         sdLog, 'GS and Brovey both failed, queued for manual decision: ' + bErr, level = 'WARN'
       endelse
     endif else begin
-      st['fusion_status']   = 'FAILED'
+      ;no approval: never switch to Brovey automatically
+      st['fusion_status']   = 'GS_FAILED'
       st['overall_status']  = 'AWAITING_DECISION'
       st['decision_reason'] = 'GS_FAILED'
       sdSceneStateAddError, st, 'fusion: ' + fErr
@@ -323,15 +346,24 @@ pro sdProcessScene, inspect, info, state, dem = demfn, decision_queue = queueFn,
   ;DONE also requires non-empty outputs and a header for every .dat
   if allOk then allOk = sdSceneStateVerifyOutputs(st)
 
-  if st['fusion_status'] eq 'FAILED' then begin
-    st['overall_status'] = 'AWAITING_DECISION'
-  endif else if st['quac_status'] eq 'FAILED' or st['ndvi_status'] eq 'FAILED' $
-              or st['export_status'] eq 'FAILED' then begin
-    st['overall_status'] = 'PARTIAL'
-  endif else if allOk then begin
-    st['overall_status'] = 'DONE'
+  fusEnd = STRUPCASE(STRTRIM(STRING(st['fusion_status']), 2))
+  fusionOk = (fusEnd eq 'SUCCESS') or (fusEnd eq 'BROVEY_SUCCESS')
+  if fusionOk then begin
+    if st['quac_status'] eq 'FAILED' or st['ndvi_status'] eq 'FAILED' $
+       or st['export_status'] eq 'FAILED' then begin
+      st['overall_status'] = 'PARTIAL'
+    endif else if allOk then begin
+      st['overall_status'] = 'DONE'
+    endif else begin
+      st['overall_status'] = 'PARTIAL'
+    endelse
   endif else begin
-    st['overall_status'] = 'PARTIAL'
+    if fusEnd eq 'GS_FAILED' or fusEnd eq 'BROVEY_FAILED' $
+       or fusEnd eq 'FAILED' or fusEnd eq 'AWAITING_DECISION' then begin
+      st['overall_status'] = 'AWAITING_DECISION'
+    endif else begin
+      st['overall_status'] = 'PARTIAL'
+    endelse
   endelse
 
   sdSceneStateWrite, info['state_fn'], st

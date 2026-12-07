@@ -4,10 +4,14 @@
   "dem": "",
   "resume": true,
   "clean_temp": false,
-  "calibration_mode": "XML_ABSCOEF",
+  "calibration_mode": "XML_ABSCOEF_UNVERIFIED",
   "quac_scale": 10000.0,
-  "allow_brovey": false,
-  "red_band": 3,
-  "nir_band": 4,
+  "band_metadata_confirmed": false,
+  "band_metadata_source": "",
+  "band_wavelength_nm": [],
+  "red_band": 0,
+  "nir_band": 0,
+  "brovey_approved_scenes": [],
+  "brovey_reason": "",
   "bigtiff_check": true
 }

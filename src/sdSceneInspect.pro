@@ -5,13 +5,18 @@
 ;   inputPath : scene directory or tar.gz filename
 ;
 ; :Keywords:
-;   TEMPDIR : directory used to extract a tar.gz
-;   VERBOSE : print a short summary
+;   TEMPDIR   : directory used to extract a tar.gz
+;   VERBOSE   : print a short summary
+;   BAND_META : user-confirmed HASH with keys wavelength (nm), red_band,
+;               nir_band, confirmed (1/0), source.  Required when the XML
+;               does not carry band centre wavelengths.
 ;
 ; :Returns:
 ;   HASH with file paths, raster geometry, XML fields and validation results
+;   (band source and verification flags are included; unverified bands never
+;   fall back to hard-coded values)
 ;-
-function sdSceneInspect, inputPath, tempdir = tempdirIn, verbose = VERBOSE
+function sdSceneInspect, inputPath, tempdir = tempdirIn, verbose = VERBOSE, band_meta = bandMeta
   compile_opt idl2, hidden
 
   if ~ISA(inputPath) then return, !NULL
@@ -121,12 +126,75 @@ function sdSceneInspect, inputPath, tempdir = tempdirIn, verbose = VERBOSE
   panCoef = ISA(panMeta) ? panMeta['absceof'] : !NULL
   msCoef  = ISA(msMeta)  ? msMeta['absceof']  : !NULL
 
-  ;wavelength configuration for GF-2 PMS
-  wavelength = !NULL
-  redBand = 0 & nirBand = 0
-  if sat eq 'GF2' and (sen eq 'PMS1' or sen eq 'PMS2') then begin
-    wavelength = [492D, 555D, 665D, 821D]
-    redBand = 3 & nirBand = 4
+  ;band metadata: real XML first, then an explicitly user-confirmed config.
+  ;Hard-coded wavelengths/band order are deliberately NOT used, because the
+  ;GF-2 L1A XML of this project has no wavelength or band-name fields.
+  wavelength    = !NULL
+  redBand       = 0L & nirBand = 0L
+  bandSource    = ''
+  bandVerified  = 0B
+  bandNote      = ''
+
+  wXml = !NULL
+  if ISA(msMeta) then wXml = msMeta['wavelength']
+  if ~ISA(wXml) and ISA(panMeta) then wXml = panMeta['wavelength']
+  if ISA(wXml) and N_ELEMENTS(wXml) eq 4 then begin
+    goodW = 1B
+    for i = 0, 3 do begin
+      if ~FINITE(wXml[i]) or wXml[i] le 0 then goodW = 0B
+    endfor
+    if goodW then begin
+      wavelength = DOUBLE(wXml)
+      ;derive Red/NIR from the actual centre wavelengths, not from position
+      dr = DBLARR(4) & dn = DBLARR(4)
+      for i = 0, 3 do begin
+        dr[i] = ABS(wavelength[i] - 665D)
+        dn[i] = ABS(wavelength[i] - 821D)
+      endfor
+      ir = WHERE(dr eq MIN(dr))
+      in = WHERE(dn eq MIN(dn))
+      if ir[0] ne in[0] then begin
+        redBand = LONG(ir[0]) + 1L
+        nirBand = LONG(in[0]) + 1L
+        bandVerified = 1B
+        bandSource   = 'XML'
+        bandNote     = 'band order derived from XML centre wavelengths (unit inferred from magnitude)'
+      endif
+    endif
+  endif
+
+  if ~bandVerified and ISA(bandMeta, 'HASH') then begin
+    confirmed = 0B
+    if bandMeta.HasKey('confirmed') and ISA(bandMeta['confirmed']) then begin
+      if LONG(bandMeta['confirmed']) ne 0 then confirmed = 1B
+    endif
+    w = !NULL & r = 0L & n = 0L
+    if bandMeta.HasKey('wavelength') then w = bandMeta['wavelength']
+    if bandMeta.HasKey('red_band')   then r = LONG(bandMeta['red_band'])
+    if bandMeta.HasKey('nir_band')   then n = LONG(bandMeta['nir_band'])
+    if confirmed and N_ELEMENTS(w) eq 4 and r ge 1 and r le 4 and n ge 1 and n le 4 and r ne n then begin
+      goodW = 1B
+      for i = 0, 3 do begin
+        if ~FINITE(w[i]) or w[i] le 0 then goodW = 0B
+      endfor
+      if goodW then begin
+        wavelength   = DOUBLE(w)
+        redBand      = r
+        nirBand      = n
+        bandVerified = 1B
+        bandSource   = 'USER_CONFIRMED_CONFIG'
+        if bandMeta.HasKey('source') and ISA(bandMeta['source']) then begin
+          if STRTRIM(STRING(bandMeta['source']), 2) ne '' then $
+            bandSource = STRTRIM(STRING(bandMeta['source']), 2)
+        endif
+        bandNote = 'band order and wavelengths supplied by user-confirmed configuration'
+      endif
+    endif
+  endif
+
+  if ~bandVerified then begin
+    bandNote = 'XML has no band centre wavelength/name; Red/NIR order is not verifiable. ' + $
+               'QUAC and NDVI will stop until band metadata is confirmed.'
   endif
 
   ;validation
@@ -153,6 +221,7 @@ function sdSceneInspect, inputPath, tempdir = tempdirIn, verbose = VERBOSE
   warn = !NULL
   if panBandsFromXml then warn = [warn, 'PAN_BANDS_FROM_XML']
   if msBandsFromXml then warn = [warn, 'MSS_BANDS_FROM_XML']
+  if ~bandVerified then warn = [warn, 'BAND_WAVELENGTH_UNVERIFIED', 'BAND_ORDER_UNVERIFIED']
   if panDt ne 12 and panDt ne 2 then warn = [warn, 'PAN_DATA_TYPE_NOT_16BIT']
   if msDt  ne 12 and msDt  ne 2 then warn = [warn, 'MSS_DATA_TYPE_NOT_16BIT']
   if panNs gt 0 and msNs gt 0 then begin
@@ -165,6 +234,8 @@ function sdSceneInspect, inputPath, tempdir = tempdirIn, verbose = VERBOSE
     PRINTF, -1, '  acquisition date: ' + acq
     PRINTF, -1, '  PAN: ' + STRTRIM(panNs, 2) + ' x ' + STRTRIM(panNl, 2) + ' x ' + STRTRIM(panNb, 2) + ' dt=' + STRTRIM(panDt, 2)
     PRINTF, -1, '  MSS: ' + STRTRIM(msNs, 2)  + ' x ' + STRTRIM(msNl, 2)  + ' x ' + STRTRIM(msNb, 2)  + ' dt=' + STRTRIM(msDt, 2)
+    PRINTF, -1, '  band source: ' + (bandSource eq '' ? '(unverified)' : bandSource) + $
+                ', verified=' + (bandVerified ? 'YES' : 'NO')
     if N_ELEMENTS(errs) gt 0 then PRINTF, -1, '  errors: ' + STRJOIN(errs, ',')
   endif
 
@@ -199,6 +270,9 @@ function sdSceneInspect, inputPath, tempdir = tempdirIn, verbose = VERBOSE
                'wavelength'      , wavelength              , $
                'red_band'        , redBand                 , $
                'nir_band'        , nirBand                 , $
+               'band_source'     , bandSource              , $
+               'band_meta_verified', bandVerified          , $
+               'band_note'       , bandNote                , $
                'valid'           , N_ELEMENTS(errs) eq 0   , $
                'errors'          , errTxt                  , $
                'warnings'        , warnTxt)

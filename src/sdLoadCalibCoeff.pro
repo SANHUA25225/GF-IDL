@@ -3,17 +3,27 @@
 ;
 ; 3.0 policy: never fall back to a previous year's coefficient table.
 ;
+; IMPORTANT:
+;   ok=1 only means that the XML coefficients were parsed and validated as
+;   positive finite numbers.  It does NOT mean that the calibration formula,
+;   physical unit or zero offset have been authoritatively verified for GF-2
+;   L1A products.  Those points remain UNVERIFIED (verified=0B) and must be
+;   confirmed by the user / data provider before quantitative use.
+;
 ; :Arguments:
 ;   inspect : HASH returned by sdSceneInspect
 ;
 ; :Returns:
-;   HASH: ok, status, source, gain (5: PAN + 4 MSS), offset, message
+;   HASH: ok, status, source, gain (5: PAN + 4 MSS), offset, formula,
+;         verified, note, message
 ;-
 function sdLoadCalibCoeff, inspect
   compile_opt idl2, hidden
 
   fail = HASH('ok', 0B, 'status', 'CALIBRATION_METADATA_UNVERIFIED', $
               'source', '', 'gain', !NULL, 'offset', !NULL, $
+              'formula', '', 'verified', 0B, $
+              'note', 'calibration metadata was not parsed', $
               'message', 'inspect hash is invalid')
   if ~ISA(inspect, 'HASH') then return, fail
 
@@ -40,7 +50,11 @@ function sdLoadCalibCoeff, inspect
     endif
   endfor
 
-  return, HASH('ok', 1B, 'status', 'SUCCESS', 'source', 'XML_ABSCOEF', $
+  return, HASH('ok', 1B, 'status', 'SUCCESS', $
+               'source', 'XML_ABSCOEF_UNVERIFIED', $
                'gain', gain, 'offset', DBLARR(5), $
-               'message', 'radiance = DN * AbsCeof (offset 0), GF-2 L1A product spec')
+               'formula', 'L = DN * AbsCeof (offset = 0)', $
+               'verified', 0B, $
+               'note', 'XML AbsCeof parsed successfully, but the formula, physical unit and zero offset are NOT authoritatively verified for GF-2 L1A 2025 products.', $
+               'message', 'XML coefficients parsed; formula/unit/offset remain unverified')
 end

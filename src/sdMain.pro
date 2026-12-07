@@ -5,15 +5,18 @@
 ;   sdMain, input
 ;       [, DEM=demfn] [, ROOT=root] [, TEMPDIR=tempdir]
 ;       [, /RESUME] [, /OVERWRITE] [, /CLEANTEMP] [, /VERBOSE]
+;       [, APPROVE_BROVEY_SCENE='GF2_PMS1_20250402']
+;       [, BROVEY_REASON='...']
 ;
-; input can be:
-;   - an extracted GF-2 scene directory
-;   - a single .tar.gz archive
-;   - a directory that contains one or more .tar.gz archives
+; Brovey is never automatic.  A scene must be named explicitly (keyword or
+; brovey_approved_scenes in the config) and the approval is written to that
+; scene's state.json before Brovey starts.  /ALLOW_BROVEY is deprecated and
+; deliberately ignored.
 ;-
 pro sdMain, inputIn, dem = demfn, root = ROOT, tempdir = TEMPDIR, $
             resume = RESUME, overwrite = OVERWRITE, cleantemp = CLEANTEMP, $
             retry_awaiting = RETRY_AWAITING, allow_brovey = ALLOW_BROVEY, $
+            approve_brovey_scene = approveBroveyScene, brovey_reason = broveyReasonIn, $
             verbose = VERBOSE, config = configFn, __debug = __DEBUG
   compile_opt idl2, hidden
   common sdblock, e, sdstruct, logfn, py, islinux, lun
@@ -62,7 +65,65 @@ pro sdMain, inputIn, dem = demfn, root = ROOT, tempdir = TEMPDIR, $
   if ~ISA(demfn)   and cfg['dem']         ne '' then demfn   = cfg['dem']
   if ~ISA(RESUME)      then RESUME    = cfg['resume']
   if ~ISA(CLEANTEMP)   then CLEANTEMP = cfg['clean_temp']
-  if ~ISA(ALLOW_BROVEY) then ALLOW_BROVEY = cfg['allow_brovey']
+
+  ;old global switches are intentionally ignored: Brovey requires per-scene approval
+  if KEYWORD_SET(ALLOW_BROVEY) then begin
+    PRINTF, -1, sdTimeStr() + ' WARNING: /ALLOW_BROVEY is ignored. Use APPROVE_BROVEY_SCENE=<scene id> after a manual review.'
+    sdLog, '/allow_brovey ignored; per-scene approval is required', level = 'WARN'
+  endif
+  if cfg.HasKey('allow_brovey') and ISA(cfg['allow_brovey']) then begin
+    if LONG(cfg['allow_brovey']) ne 0 then begin
+      PRINTF, -1, sdTimeStr() + ' WARNING: config key allow_brovey is ignored. Use brovey_approved_scenes with exact scene ids.'
+      sdLog, 'config allow_brovey ignored; per-scene approval is required', level = 'WARN'
+    endif
+  endif
+
+  ;per-scene Brovey approval list (keyword wins over config)
+  approveList = !NULL
+  if ISA(approveBroveyScene) and STRTRIM(STRING(approveBroveyScene), 2) ne '' then begin
+    approveList = [STRTRIM(STRING(approveBroveyScene), 2)]
+  endif else if cfg.HasKey('brovey_approved_scenes') and ISA(cfg['brovey_approved_scenes']) then begin
+    v = cfg['brovey_approved_scenes']
+    if N_ELEMENTS(v) gt 0 then begin
+      for i = 0, N_ELEMENTS(v) - 1 do begin
+        s = STRTRIM(STRING(v[i]), 2)
+        if s ne '' then approveList = [approveList, s]
+      endfor
+    endif
+  endif
+
+  broveyReason = ''
+  if ISA(broveyReasonIn) then begin
+    broveyReason = STRTRIM(STRING(broveyReasonIn), 2)
+  endif else begin
+    if cfg.HasKey('brovey_reason') and ISA(cfg['brovey_reason']) then $
+      broveyReason = STRTRIM(STRING(cfg['brovey_reason']), 2)
+  endelse
+
+  ;band metadata: only an explicitly confirmed configuration is accepted;
+  ;there is no built-in wavelength/band-order fallback.
+  bandMeta = !NULL
+  if cfg.HasKey('band_metadata_confirmed') and ISA(cfg['band_metadata_confirmed']) then begin
+    if LONG(cfg['band_metadata_confirmed']) ne 0 then begin
+      w = !NULL
+      if cfg.HasKey('band_wavelength_nm') then w = cfg['band_wavelength_nm']
+      r = 0L & n = 0L
+      if cfg.HasKey('red_band') then r = LONG(cfg['red_band'])
+      if cfg.HasKey('nir_band') then n = LONG(cfg['nir_band'])
+      if N_ELEMENTS(w) eq 4 then begin
+        src = 'USER_CONFIRMED_CONFIG'
+        if cfg.HasKey('band_metadata_source') and ISA(cfg['band_metadata_source']) then begin
+          s2 = STRTRIM(STRING(cfg['band_metadata_source']), 2)
+          if s2 ne '' then src = s2
+        endif
+        bandMeta = HASH('wavelength', w, 'red_band', r, 'nir_band', n, $
+                        'confirmed', 1B, 'source', src)
+        sdLog, 'band metadata supplied by user-confirmed configuration: ' + src
+      endif else begin
+        sdLog, 'band_metadata_confirmed is set but band_wavelength_nm does not contain 4 values', level = 'WARN'
+      endelse
+    endif
+  endif
 
   ;---------------- output root (never deleted) ----------------
   parentDir = isDir ? inputIn : FILE_DIRNAME(inputIn)
@@ -101,7 +162,10 @@ pro sdMain, inputIn, dem = demfn, root = ROOT, tempdir = TEMPDIR, $
   ;---------------- batch ----------------
   sdBatchManager, inputs, DEM = demfn, ROOT = outputRoot, TEMPDIR = tempRoot, $
                   RESUME = RESUME, OVERWRITE = OVERWRITE, CLEANTEMP = CLEANTEMP, $
-                  RETRY_AWAITING = RETRY_AWAITING, ALLOW_BROVEY = ALLOW_BROVEY, $
+                  RETRY_AWAITING = RETRY_AWAITING, $
+                  BAND_META = bandMeta, $
+                  APPROVE_BROVEY_SCENES = approveList, $
+                  BROVEY_REASON = broveyReason, $
                   VERBOSE = VERBOSE
 
   sdLog, 'SNOWY DOVE end', /HEAD

@@ -4,7 +4,8 @@
 function sdSceneStateNew, sceneId, inputSource, satellite, sensor, acquisitionDate
   compile_opt idl2, hidden
 
-  return, HASH('scene_id'            , sceneId          , $
+  return, HASH('state_version'         , 1L               , $
+               'scene_id'            , sceneId          , $
                'input_source'        , inputSource      , $
                'satellite'           , satellite        , $
                'sensor'              , sensor           , $
@@ -18,6 +19,17 @@ function sdSceneStateNew, sceneId, inputSource, satellite, sensor, acquisitionDa
                'export_status'       , 'PENDING'        , $
                'last_completed_stage', ''               , $
                'calibration_source'  , ''               , $
+               'calibration_verified', 0B               , $
+               'calibration_formula' , ''               , $
+               'calibration_note'    , ''               , $
+               'band_source'         , ''               , $
+               'band_meta_verified'  , 0B               , $
+               'fusion_algorithm'    , ''               , $
+               'brovey_approved'     , 0B               , $
+               'brovey_approved_time', ''               , $
+               'brovey_scene'        , ''               , $
+               'brovey_algorithm'    , ''               , $
+               'brovey_reason'       , ''               , $
                'decision_reason'     , ''               , $
                'attempts'            , 0L               , $
                'errors'              , ''               , $
